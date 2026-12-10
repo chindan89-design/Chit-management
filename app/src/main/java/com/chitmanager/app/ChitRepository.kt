@@ -49,7 +49,7 @@ data class AuctionEntry(
     val bidAmount: Double = 0.0,
     val commissionAmount: Double = 0.0,
     val dividendPerMember: Double = 0.0,
-    val winnerName: String = "",
+    val winnerMemberName: String = "",
     val prizeAmount: Double = 0.0
 )
 
