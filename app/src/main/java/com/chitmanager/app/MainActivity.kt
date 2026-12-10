@@ -1,7 +1,11 @@
 package com.chitmanager.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -20,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -122,55 +127,97 @@ fun StatCard(label: String, value: String) {
 @Composable
 fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository) {
     val context = LocalContext.current
+    var editingMemberId by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var idProof by remember { mutableStateOf("") }
     var referredBy by remember { mutableStateOf("") }
 
-    val contactPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickContact()
-    ) { uri ->
-        if (uri != null) {
+    fun extractContact(uri: Uri) {
+        try {
             val cursor = context.contentResolver.query(uri, null, null, null, null)
             cursor?.use {
                 if (it.moveToFirst()) {
-                    val idIdx = it.getColumnIndex(ContactsContract.Contacts._ID)
-                    val nameIdx = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
-                    val hasPhoneIdx = it.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
-
-                    val contactId = if (idIdx >= 0) it.getString(idIdx) else ""
-                    val contactName = if (nameIdx >= 0) it.getString(nameIdx) ?: "" else ""
-                    val hasPhone = if (hasPhoneIdx >= 0) it.getInt(hasPhoneIdx) else 0
-
-                    if (name.isBlank() && contactName.isNotBlank()) {
-                        name = contactName
+                    val numIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    val nameIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    if (numIdx >= 0) {
+                        phone = it.getString(numIdx)?.replace("\\s+".toRegex(), "") ?: ""
                     }
+                    if (name.isBlank() && nameIdx >= 0) {
+                        name = it.getString(nameIdx) ?: ""
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Unable to read contact", Toast.LENGTH_SHORT).show()
+        }
+    }
 
-                    if (hasPhone > 0 && contactId.isNotBlank()) {
-                        val phoneCursor = context.contentResolver.query(
-                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                            null,
-                            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                            arrayOf(contactId),
-                            null
-                        )
-                        phoneCursor?.use { pc ->
-                            if (pc.moveToFirst()) {
-                                val numIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                                if (numIdx >= 0) {
-                                    phone = pc.getString(numIdx)?.replace("\\s+".toRegex(), "") ?: ""
+    val phonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                // Handle both Phone URI and Contact URI safely
+                if (uri.toString().contains("phones")) {
+                    extractContact(uri)
+                } else {
+                    val cursor = context.contentResolver.query(uri, null, null, null, null)
+                    cursor?.use {
+                        if (it.moveToFirst()) {
+                            val idIdx = it.getColumnIndex(ContactsContract.Contacts._ID)
+                            val nameIdx = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                            val contactId = if (idIdx >= 0) it.getString(idIdx) else ""
+                            if (name.isBlank() && nameIdx >= 0) {
+                                name = it.getString(nameIdx) ?: ""
+                            }
+                            if (contactId.isNotBlank()) {
+                                val pCursor = context.contentResolver.query(
+                                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                                    null,
+                                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                                    arrayOf(contactId),
+                                    null
+                                )
+                                pCursor?.use { pc ->
+                                    if (pc.moveToFirst()) {
+                                        val nIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                        if (nIdx >= 0) {
+                                            phone = pc.getString(nIdx)?.replace("\\s+".toRegex(), "") ?: ""
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Allow Contacts permission in Settings", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            phonePickerLauncher.launch(null)
+        } else {
+            Toast.makeText(context, "Contacts permission denied", Toast.LENGTH_SHORT).show()
         }
     }
 
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
+            if (editingMemberId != null) {
+                Text(
+                    text = if (isTamil) "உறுப்பினர் விவரத்தைத் திருத்துகிறீர்கள் (Edit Mode)" else "Editing Member Details",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             // 1. Name
             OutlinedTextField(
                 value = name,
@@ -179,7 +226,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 2. Contact Number + Phonebook Upload Button
+            // 2. Contact Number + Safe Phonebook Picker
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -193,10 +240,19 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                     modifier = Modifier.weight(1f)
                 )
                 FilledTonalButton(
-                    onClick = { contactPickerLauncher.launch(null) },
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            phonePickerLauncher.launch(null)
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
                     modifier = Modifier.padding(top = 6.dp)
                 ) {
-                    Text(if (isTamil) "Phonebook" else "Phonebook")
+                    Text("Phonebook")
                 }
             }
 
@@ -208,7 +264,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 4. ID Proof (Aadhaar ID)
+            // 4. ID Proof
             OutlinedTextField(
                 value = idProof,
                 onValueChange = { idProof = it },
@@ -224,31 +280,83 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        repo.addMember(
-                            Member(
-                                name = name.trim(),
-                                phone = phone.trim(),
-                                address = address.trim(),
-                                idProof = idProof.trim(),
-                                referredBy = referredBy.trim()
-                            )
-                        )
-                        name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (isTamil) "உறுப்பினரைச் சேர்" else "Save Member")
+                Button(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            if (editingMemberId == null) {
+                                repo.addMember(
+                                    Member(
+                                        name = name.trim(),
+                                        phone = phone.trim(),
+                                        address = address.trim(),
+                                        idProof = idProof.trim(),
+                                        referredBy = referredBy.trim()
+                                    )
+                                )
+                            } else {
+                                repo.updateMember(
+                                    Member(
+                                        id = editingMemberId!!,
+                                        name = name.trim(),
+                                        phone = phone.trim(),
+                                        address = address.trim(),
+                                        idProof = idProof.trim(),
+                                        referredBy = referredBy.trim()
+                                    )
+                                )
+                                editingMemberId = null
+                            }
+                            name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (editingMemberId == null) (if (isTamil) "உறுப்பினரைச் சேர்" else "Save Member")
+                        else (if (isTamil) "மாற்றங்களைச் சேமி" else "Update Member")
+                    )
+                }
+
+                if (editingMemberId != null) {
+                    OutlinedButton(onClick = {
+                        editingMemberId = null
+                        name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
+                    }) {
+                        Text(if (isTamil) "ரத்து" else "Cancel")
+                    }
+                }
             }
         }
 
         items(members) { m ->
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(m.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(m.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(onClick = {
+                                editingMemberId = m.id
+                                name = m.name
+                                phone = m.phone
+                                address = m.address
+                                idProof = m.idProof
+                                referredBy = m.referredBy
+                            }) {
+                                Text(if (isTamil) "திருத்து" else "Edit")
+                            }
+                            TextButton(onClick = { repo.deleteMember(m.id) }) {
+                                Text(if (isTamil) "நீக்கு" else "Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                     if (m.phone.isNotBlank()) Text("Contact: ${m.phone}")
                     if (m.address.isNotBlank()) Text("Address: ${m.address}", style = MaterialTheme.typography.bodySmall)
                     if (m.idProof.isNotBlank()) Text("ID Proof: ${m.idProof}", style = MaterialTheme.typography.bodySmall)
