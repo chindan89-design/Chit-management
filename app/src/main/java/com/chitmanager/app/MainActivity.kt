@@ -76,7 +76,7 @@ fun ChitManagerApp() {
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when (selectedTab) {
                 0 -> DashboardScreen(isTamil, chits, members, collections)
-                1 -> MembersScreen(isTamil, members) { repo.addMember(it) }
+                1 -> MembersScreen(isTamil, members, repo)
                 2 -> ChitsScreen(isTamil, chits, members, repo)
                 3 -> CollectionScreen(isTamil, chits, members, collections, repo)
                 4 -> AuctionScreen(isTamil, chits, members, auctions) { repo.addAuction(it) }
@@ -117,35 +117,109 @@ fun StatCard(label: String, value: String) {
 }
 
 @Composable
-fun MembersScreen(isTamil: Boolean, members: List<Member>, onAdd: (Member) -> Unit) {
+fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository) {
     var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
     var nominee by remember { mutableStateOf("") }
     var kyc by remember { mutableStateOf("") }
 
+    var editingContactMember by remember { mutableStateOf<Member?>(null) }
+    var contactInput by remember { mutableStateOf("") }
+
+    if (editingContactMember != null) {
+        val target = editingContactMember!!
+        AlertDialog(
+            onDismissRequest = { editingContactMember = null },
+            title = { Text(target.name, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = contactInput,
+                    onValueChange = { contactInput = it },
+                    label = { Text(if (isTamil) "தொலைபேசி எண் (Contact Number)" else "Contact Number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    repo.updateMemberContact(target.id, contactInput.trim())
+                    editingContactMember = null
+                }) {
+                    Text(if (isTamil) "சேமி" else "Save Contact")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingContactMember = null }) {
+                    Text(if (isTamil) "ரத்து" else "Cancel")
+                }
+            }
+        )
+    }
+
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (isTamil) "உறுப்பினர் பெயர்" else "Member Name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(if (isTamil) "தொலைபேசி எண்" else "Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = nominee, onValueChange = { nominee = it }, label = { Text(if (isTamil) "வாரிசுதாரர் பெயர்" else "Nominee Name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = kyc, onValueChange = { kyc = it }, label = { Text("KYC (Aadhaar / PAN)") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(if (isTamil) "உறுப்பினர் பெயர் *" else "Member Name *") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = nominee,
+                onValueChange = { nominee = it },
+                label = { Text(if (isTamil) "வாரிசுதாரர் பெயர் (விருப்பம்)" else "Nominee Name (Optional)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = kyc,
+                onValueChange = { kyc = it },
+                label = { Text("KYC (Aadhaar / PAN - Optional)") },
+                modifier = Modifier.fillMaxWidth()
+            )
             Button(
                 onClick = {
-                    if (name.isNotBlank() && phone.isNotBlank()) {
-                        onAdd(Member(name = name, phone = phone, nomineeName = nominee, kycNumber = kyc))
-                        name = ""; phone = ""; nominee = ""; kyc = ""
+                    if (name.isNotBlank()) {
+                        repo.addMember(
+                            Member(
+                                name = name.trim(),
+                                phone = "",
+                                nomineeName = nominee.trim(),
+                                kycNumber = kyc.trim()
+                            )
+                        )
+                        name = ""; nominee = ""; kyc = ""
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) {
-                Text(if (isTamil) "உறுப்பினரைச் சேர்" else "Add Member")
+                Text(if (isTamil) "பெயரைச் சேர்" else "Add Member Name")
             }
         }
         items(members) { m ->
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${m.name} (${m.phone})", fontWeight = FontWeight.Bold)
-                    Text("Nominee: ${m.nomineeName} | KYC: ${m.kycNumber}", style = MaterialTheme.typography.bodySmall)
+                Row(
+                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(m.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        if (m.phone.isNotBlank()) {
+                            Text("Contact: ${m.phone}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (m.nomineeName.isNotBlank() || m.kycNumber.isNotBlank()) {
+                            Text("Nominee: ${m.nomineeName} | KYC: ${m.kycNumber}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        editingContactMember = m
+                        contactInput = m.phone
+                    }) {
+                        Text(
+                            if (m.phone.isBlank()) (if (isTamil) "+ எண் சேர்" else "+ Add Contact")
+                            else (if (isTamil) "மாற்று" else "Edit Contact")
+                        )
+                    }
                 }
             }
         }
@@ -264,7 +338,7 @@ fun ChitsScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>,
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("${m.name} (${m.phone})", style = MaterialTheme.typography.bodyMedium)
+                                Text(m.name, style = MaterialTheme.typography.bodyMedium)
                                 FilterChip(
                                     selected = isJoined,
                                     onClick = {
