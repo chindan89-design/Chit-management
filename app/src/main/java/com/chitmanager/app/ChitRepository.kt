@@ -1,5 +1,6 @@
 package com.chitmanager.app
 
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ data class Member(
     val nomineeName: String = "",
     val kycNumber: String = ""
 )
+
 data class ChitGroup(
     val id: String = "",
     val name: String = "",
@@ -22,15 +24,19 @@ data class ChitGroup(
     val memberCount: Int = 0,
     val durationMonths: Int = 0,
     val commissionPercent: Double = 5.0,
+    val memberIds: List<String> = emptyList(),
     val status: String = "ACTIVE"
 ) {
     val displayTitle: String
-        get() = if (name.isNotBlank()) "$name ($groupCode)" else "₹${chitValue.toInt()} - $groupCode"
+        get() {
+            val base = if (name.isNotBlank()) name else "₹${chitValue.toInt()} Chit"
+            val dateTag = if (startDate.isNotBlank()) " [$startDate]" else ""
+            return "$base - $groupCode$dateTag"
+        }
 
     val monthlyInstallment: Double
         get() = if (memberCount > 0) chitValue / memberCount else 0.0
 }
-
 
 data class CollectionEntry(
     val id: String = "",
@@ -73,6 +79,11 @@ class ChitRepository {
         doc.set(member.copy(id = doc.id))
     }
 
+    fun updateMemberContact(memberId: String, newPhone: String) {
+        db.collection("members").document(memberId)
+            .update("phone", newPhone)
+    }
+
     fun getChitsFlow(): Flow<List<ChitGroup>> = callbackFlow {
         val reg = db.collection("chits").addSnapshotListener { snap, _ ->
             trySend(snap?.toObjects(ChitGroup::class.java) ?: emptyList())
@@ -83,6 +94,16 @@ class ChitRepository {
     fun addChitGroup(group: ChitGroup) {
         val doc = db.collection("chits").document()
         doc.set(group.copy(id = doc.id))
+    }
+
+    fun assignMemberToChit(chitId: String, memberId: String) {
+        db.collection("chits").document(chitId)
+            .update("memberIds", FieldValue.arrayUnion(memberId))
+    }
+
+    fun removeMemberFromChit(chitId: String, memberId: String) {
+        db.collection("chits").document(chitId)
+            .update("memberIds", FieldValue.arrayRemove(memberId))
     }
 
     fun getCollectionsFlow(): Flow<List<CollectionEntry>> = callbackFlow {
