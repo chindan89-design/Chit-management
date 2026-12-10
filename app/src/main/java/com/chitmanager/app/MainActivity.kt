@@ -3,9 +3,11 @@ package com.chitmanager.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -75,7 +77,7 @@ fun ChitManagerApp() {
             when (selectedTab) {
                 0 -> DashboardScreen(isTamil, chits, members, collections)
                 1 -> MembersScreen(isTamil, members) { repo.addMember(it) }
-                2 -> ChitsScreen(isTamil, chits) { repo.addChitGroup(it) }
+                2 -> ChitsScreen(isTamil, chits, members, repo)
                 3 -> CollectionScreen(isTamil, chits, members, collections, repo)
                 4 -> AuctionScreen(isTamil, chits, members, auctions) { repo.addAuction(it) }
                 5 -> ReportsScreen(isTamil, chits, collections, auctions)
@@ -86,7 +88,7 @@ fun ChitManagerApp() {
 
 @Composable
 fun DashboardScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, collections: List<CollectionEntry>) {
-    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    val today = remember { SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date()) }
     val totalChitAmt = chits.sumOf { it.chitValue }
     val todayCollection = collections.filter { it.date == today }.sumOf { it.amount }
     val expectedMonthly = chits.sumOf { it.chitValue }
@@ -151,38 +153,129 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, onAdd: (Member) -> Un
 }
 
 @Composable
-fun ChitsScreen(isTamil: Boolean, chits: List<ChitGroup>, onAdd: (ChitGroup) -> Unit) {
+fun ChitsScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, repo: ChitRepository) {
+    val todayDefault = remember { SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date()) }
     var name by remember { mutableStateOf("") }
+    var groupCode by remember { mutableStateOf("Group A") }
+    var startDate by remember { mutableStateOf(todayDefault) }
     var amount by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("") }
     var comm by remember { mutableStateOf("5") }
+    var managingChitId by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (isTamil) "சீட்டு குழு பெயர்" else "Chit Group Name") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (isTamil) "சீட்டு தொகை (₹)" else "Chit Value (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = count, onValueChange = { count = it }, label = { Text(if (isTamil) "உறுப்பினர் எண்ணிக்கை / மாதங்கள்" else "Members / Duration (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = comm, onValueChange = { comm = it }, label = { Text(if (isTamil) "கமிஷன் %" else "Commission %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = startDate,
+                onValueChange = { startDate = it },
+                label = { Text(if (isTamil) "தொடங்கும் தேதி (dd-MM-yyyy)" else "Start Date (dd-MM-yyyy)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                text = if (isTamil) "குழுவைத் தேர்ந்தெடு (Group):" else "Select Group:",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Group A", "Group B", "Group C", "Group D", "Group E").forEach { grp ->
+                    FilterChip(
+                        selected = groupCode == grp,
+                        onClick = { groupCode = grp },
+                        label = { Text(grp) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(if (isTamil) "சீட்டு பெயர் (விருப்பம்)" else "Chit Title (Optional, e.g., 1 Lakh Chit)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = amount,
+                onValueChange = { amount = it },
+                label = { Text(if (isTamil) "சீட்டு தொகை (₹)" else "Chit Value (₹)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = count,
+                onValueChange = { count = it },
+                label = { Text(if (isTamil) "உறுப்பினர் எண்ணிக்கை / மாதங்கள்" else "Members / Duration (Months)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = comm,
+                onValueChange = { comm = it },
+                label = { Text(if (isTamil) "கமிஷன் %" else "Commission %") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
             Button(
                 onClick = {
                     val v = amount.toDoubleOrNull() ?: 0.0
                     val c = count.toIntOrNull() ?: 0
                     val cm = comm.toDoubleOrNull() ?: 5.0
-                    if (name.isNotBlank() && v > 0 && c > 0) {
-                        onAdd(ChitGroup(name = name, chitValue = v, memberCount = c, durationMonths = c, commissionPercent = cm))
+                    if (v > 0 && c > 0) {
+                        val finalTitle = name.ifBlank { "₹${v.toInt()} Chit" }
+                        repo.addChitGroup(
+                            ChitGroup(
+                                name = finalTitle,
+                                groupCode = groupCode,
+                                startDate = startDate,
+                                chitValue = v,
+                                memberCount = c,
+                                durationMonths = c,
+                                commissionPercent = cm
+                            )
+                        )
                         name = ""; amount = ""; count = ""
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) {
-                Text(if (isTamil) "புதிய சீட்டு உருவாக்கு" else "Create Chit Group")
+                Text(if (isTamil) "புதிய சீட்டு உருவாக்கு ($groupCode)" else "Create Chit ($groupCode)")
             }
         }
+
         items(chits) { c ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${c.name} - ₹${c.chitValue.toInt()}", fontWeight = FontWeight.Bold)
-                    Text("Monthly: ₹${c.monthlyInstallment.toInt()} | ${c.memberCount} Members | Comm: ${c.commissionPercent}%")
+                    Text(c.displayTitle, fontWeight = FontWeight.Bold)
+                    Text("Value: ₹${c.chitValue.toInt()} | Monthly: ₹${c.monthlyInstallment.toInt()} | Joined: ${c.memberIds.size}/${c.memberCount}")
+
+                    TextButton(onClick = {
+                        managingChitId = if (managingChitId == c.id) null else c.id
+                    }) {
+                        Text(if (isTamil) "உறுப்பினர்களை இணை / நீக்கு (${c.groupCode})" else "Manage Members for ${c.groupCode}")
+                    }
+
+                    if (managingChitId == c.id) {
+                        members.forEach { m ->
+                            val isJoined = c.memberIds.contains(m.id)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("${m.name} (${m.phone})", style = MaterialTheme.typography.bodyMedium)
+                                FilterChip(
+                                    selected = isJoined,
+                                    onClick = {
+                                        if (isJoined) repo.removeMemberFromChit(c.id, m.id)
+                                        else repo.assignMemberToChit(c.id, m.id)
+                                    },
+                                    label = { Text(if (isJoined) "Added ✓" else "+ Add") }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -201,10 +294,28 @@ fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Mem
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             if (chits.isNotEmpty() && members.isNotEmpty()) {
-                Text(if (isTamil) "சீட்டு: ${chits[selectedChitIdx].name}" else "Chit: ${chits[selectedChitIdx].name}")
+                val safeChitIdx = selectedChitIdx.coerceIn(0, chits.lastIndex)
+                val chit = chits[safeChitIdx]
+                val groupMembers = remember(chit, members) {
+                    val filtered = members.filter { chit.memberIds.contains(it.id) }
+                    filtered.ifEmpty { members }
+                }
+                val safeMemIdx = selectedMemberIdx.coerceIn(0, groupMembers.lastIndex)
+                val mem = groupMembers[safeMemIdx]
+
+                Text(
+                    text = if (isTamil) "சீட்டு: ${chit.displayTitle}" else "Chit: ${chit.displayTitle}",
+                    fontWeight = FontWeight.Bold
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { selectedChitIdx = (selectedChitIdx + 1) % chits.size }) { Text("Change Chit") }
-                    Button(onClick = { selectedMemberIdx = (selectedMemberIdx + 1) % members.size }) { Text("Member: ${members[selectedMemberIdx].name}") }
+                    Button(onClick = {
+                        selectedChitIdx = (safeChitIdx + 1) % chits.size
+                        selectedMemberIdx = 0
+                    }) { Text("Switch Group") }
+
+                    Button(onClick = {
+                        selectedMemberIdx = (safeMemIdx + 1) % groupMembers.size
+                    }) { Text("Member: ${mem.name}") }
                 }
                 OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text(if (isTamil) "மாத எண்" else "Month No") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (isTamil) "வசூல் தொகை (₹)" else "Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
@@ -219,12 +330,10 @@ fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Mem
                     onClick = {
                         val amt = amount.toDoubleOrNull() ?: 0.0
                         if (amt > 0) {
-                            val chit = chits[selectedChitIdx]
-                            val mem = members[selectedMemberIdx]
-                            val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                            val today = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
                             repo.addCollection(
                                 CollectionEntry(
-                                    chitId = chit.id, chitName = chit.name,
+                                    chitId = chit.id, chitName = chit.displayTitle,
                                     memberId = mem.id, memberName = mem.name,
                                     monthNo = monthNo.toIntOrNull() ?: 1,
                                     amount = amt, mode = mode, date = today
@@ -264,11 +373,25 @@ fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             if (chits.isNotEmpty() && members.isNotEmpty()) {
-                val chit = chits[selectedChitIdx]
-                val winner = members[selectedWinnerIdx]
+                val safeChitIdx = selectedChitIdx.coerceIn(0, chits.lastIndex)
+                val chit = chits[safeChitIdx]
+                val groupMembers = remember(chit, members) {
+                    val filtered = members.filter { chit.memberIds.contains(it.id) }
+                    filtered.ifEmpty { members }
+                }
+                val safeWinnerIdx = selectedWinnerIdx.coerceIn(0, groupMembers.lastIndex)
+                val winner = groupMembers[safeWinnerIdx]
+
+                Text(text = chit.displayTitle, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { selectedChitIdx = (selectedChitIdx + 1) % chits.size }) { Text("Chit: ${chit.name}") }
-                    Button(onClick = { selectedWinnerIdx = (selectedWinnerIdx + 1) % members.size }) { Text("Winner: ${winner.name}") }
+                    Button(onClick = {
+                        selectedChitIdx = (safeChitIdx + 1) % chits.size
+                        selectedWinnerIdx = 0
+                    }) { Text("Switch Group") }
+
+                    Button(onClick = {
+                        selectedWinnerIdx = (safeWinnerIdx + 1) % groupMembers.size
+                    }) { Text("Winner: ${winner.name}") }
                 }
                 OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text("Auction Month") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = bidInput, onValueChange = { bidInput = it }, label = { Text(if (isTamil) "ஏலத் தள்ளுபடி தொகை (Bid ₹)" else "Bid Discount Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
@@ -289,10 +412,10 @@ fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member
                 Button(
                     onClick = {
                         if (bid > 0) {
-                            val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                            val today = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
                             onAdd(
                                 AuctionEntry(
-                                    chitId = chit.id, chitName = chit.name, monthNo = monthNo.toIntOrNull() ?: 1,
+                                    chitId = chit.id, chitName = chit.displayTitle, monthNo = monthNo.toIntOrNull() ?: 1,
                                     date = today, bidAmount = bid, commissionAmount = comm,
                                     dividendPerMember = dividend, winnerMemberName = winner.name, prizeAmount = prize
                                 )
@@ -320,7 +443,7 @@ fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member
 @Composable
 fun ReportsScreen(isTamil: Boolean, chits: List<ChitGroup>, collections: List<CollectionEntry>, auctions: List<AuctionEntry>) {
     val context = LocalContext.current
-    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    val today = remember { SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date()) }
     var reportTitle by remember { mutableStateOf("Daily Collection Report") }
     var reportLines by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -334,10 +457,10 @@ fun ReportsScreen(isTamil: Boolean, chits: List<ChitGroup>, collections: List<Co
             }, modifier = Modifier.weight(1f)) { Text("Daily") }
 
             Button(onClick = {
-                reportTitle = "Member-wise Summary"
-                reportLines = collections.groupBy { it.memberName }
+                reportTitle = "Group-wise Summary"
+                reportLines = collections.groupBy { it.chitName }
                     .map { (k, v) -> "$k : ₹${v.sumOf { it.amount }.toInt()}" }
-            }, modifier = Modifier.weight(1f)) { Text("Member") }
+            }, modifier = Modifier.weight(1f)) { Text("Groups") }
 
             Button(onClick = {
                 reportTitle = "Profit & Loss (Commission)"
