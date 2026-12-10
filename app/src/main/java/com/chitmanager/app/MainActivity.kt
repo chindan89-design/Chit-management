@@ -1,15 +1,20 @@
 package com.chitmanager.app
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,11 +25,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -36,6 +44,39 @@ class MainActivity : ComponentActivity() {
                 ChitManagerApp()
             }
         }
+    }
+}
+
+fun uriToCompressedBase64(context: Context, uri: Uri): String {
+    return try {
+        val inputStream = context.contentResolver.openInputStream(uri) ?: return ""
+        val original = BitmapFactory.decodeStream(inputStream)
+        inputStream.close()
+        if (original == null) return ""
+
+        val maxDim = 900
+        val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+        val newW = (original.width * scale).toInt().coerceAtLeast(1)
+        val newH = (original.height * scale).toInt().coerceAtLeast(1)
+        val resized = Bitmap.createScaledBitmap(original, newW, newH, true)
+
+        val out = ByteArrayOutputStream()
+        resized.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    } catch (e: Exception) {
+        ""
+    }
+}
+
+fun base64ToBitmap(base64Str: String): Bitmap? {
+    return try {
+        if (base64Str.isBlank()) null
+        else {
+            val bytes = Base64.decode(base64Str, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    } catch (e: Exception) {
+        null
     }
 }
 
@@ -132,7 +173,50 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var idProof by remember { mutableStateOf("") }
+    var aadhaarBase64 by remember { mutableStateOf("") }
     var referredBy by remember { mutableStateOf("") }
+
+    var viewingAadhaarMember by remember { mutableStateOf<Member?>(null) }
+
+    if (viewingAadhaarMember != null) {
+        val target = viewingAadhaarMember!!
+        val bmp = remember(target.aadhaarImageBase64) { base64ToBitmap(target.aadhaarImageBase64) }
+        AlertDialog(
+            onDismissRequest = { viewingAadhaarMember = null },
+            title = { Text("${target.name} - Aadhaar Card", fontWeight = FontWeight.Bold) },
+            text = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Aadhaar Card",
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Text(if (isTamil) "படம் திறக்க முடியவில்லை" else "Unable to load image")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingAadhaarMember = null }) {
+                    Text(if (isTamil) "மூடு" else "Close")
+                }
+            }
+        )
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val encoded = uriToCompressedBase64(context, uri)
+            if (encoded.isNotBlank()) {
+                aadhaarBase64 = encoded
+                Toast.makeText(context, "Aadhaar Card Attached ✓", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Please select an image file (JPG/PNG)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     fun extractContact(uri: Uri) {
         try {
@@ -159,7 +243,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
     ) { uri ->
         if (uri != null) {
             try {
-                // Handle both Phone URI and Contact URI safely
                 if (uri.toString().contains("phones")) {
                     extractContact(uri)
                 } else {
@@ -226,7 +309,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 2. Contact Number + Safe Phonebook Picker
+            // 2. Contact Number + Phonebook Picker
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -264,13 +347,34 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 4. ID Proof
+            // 4. ID Proof Number + Optional Aadhaar Card Upload
             OutlinedTextField(
                 value = idProof,
                 onValueChange = { idProof = it },
-                label = { Text(if (isTamil) "4. ஐடி ப்ரூப் (Aadhaar / ID Proof)" else "4. ID Proof (Aadhaar / ID)") },
+                label = { Text(if (isTamil) "4. ஐடி நம்பர் (Aadhaar / ID No - Optional)" else "4. ID Number (Optional)") },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { imagePickerLauncher.launch("image/*") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (aadhaarBase64.isBlank()) (if (isTamil) "Aadhaar Card அப்லோட் (Optional)" else "Upload Aadhaar Card (Optional)")
+                        else (if (isTamil) "Aadhaar இணைக்கப்பட்டது ✓ (மாற்று)" else "Aadhaar Attached ✓ (Change)")
+                    )
+                }
+                if (aadhaarBase64.isNotBlank()) {
+                    TextButton(onClick = { aadhaarBase64 = "" }) {
+                        Text(if (isTamil) "நீக்கு" else "Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
 
             // 5. Referred By
             OutlinedTextField(
@@ -294,6 +398,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                                         phone = phone.trim(),
                                         address = address.trim(),
                                         idProof = idProof.trim(),
+                                        aadhaarImageBase64 = aadhaarBase64,
                                         referredBy = referredBy.trim()
                                     )
                                 )
@@ -305,12 +410,13 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                                         phone = phone.trim(),
                                         address = address.trim(),
                                         idProof = idProof.trim(),
+                                        aadhaarImageBase64 = aadhaarBase64,
                                         referredBy = referredBy.trim()
                                     )
                                 )
                                 editingMemberId = null
                             }
-                            name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
+                            name = ""; phone = ""; address = ""; idProof = ""; aadhaarBase64 = ""; referredBy = ""
                         }
                     },
                     modifier = Modifier.weight(1f)
@@ -324,7 +430,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 if (editingMemberId != null) {
                     OutlinedButton(onClick = {
                         editingMemberId = null
-                        name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
+                        name = ""; phone = ""; address = ""; idProof = ""; aadhaarBase64 = ""; referredBy = ""
                     }) {
                         Text(if (isTamil) "ரத்து" else "Cancel")
                     }
@@ -348,6 +454,7 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                                 phone = m.phone
                                 address = m.address
                                 idProof = m.idProof
+                                aadhaarBase64 = m.aadhaarImageBase64
                                 referredBy = m.referredBy
                             }) {
                                 Text(if (isTamil) "திருத்து" else "Edit")
@@ -359,8 +466,13 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                     }
                     if (m.phone.isNotBlank()) Text("Contact: ${m.phone}")
                     if (m.address.isNotBlank()) Text("Address: ${m.address}", style = MaterialTheme.typography.bodySmall)
-                    if (m.idProof.isNotBlank()) Text("ID Proof: ${m.idProof}", style = MaterialTheme.typography.bodySmall)
+                    if (m.idProof.isNotBlank()) Text("ID No: ${m.idProof}", style = MaterialTheme.typography.bodySmall)
                     if (m.referredBy.isNotBlank()) Text("Referred By: ${m.referredBy}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    if (m.aadhaarImageBase64.isNotBlank()) {
+                        TextButton(onClick = { viewingAadhaarMember = m }) {
+                            Text(if (isTamil) "Aadhaar Card பார் (View Aadhaar)" else "View Aadhaar Card")
+                        }
+                    }
                 }
             }
         }
@@ -679,7 +791,7 @@ fun ReportsScreen(isTamil: Boolean, chits: List<ChitGroup>, collections: List<Co
 
             Button(onClick = {
                 reportTitle = "Profit & Loss (Commission)"
-                reportLines = auctions.map { "${it.chitName} (M-${it.monthNo}) : +₹${it.commissionAmount.toInt()}" } +
+                reportLines = auctions.map { "${it.chitName} (M-${a.monthNo}) : +₹${it.commissionAmount.toInt()}" } +
                         "TOTAL PROFIT: ₹${auctions.sumOf { it.commissionAmount }.toInt()}"
             }, modifier = Modifier.weight(1f)) { Text("P & L") }
         }
