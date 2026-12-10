@@ -12,6 +12,7 @@ data class Member(
     val phone: String = "",
     val address: String = "",
     val idProof: String = "",
+    val aadhaarImageBase64: String = "",
     val referredBy: String = ""
 )
 
