@@ -79,6 +79,18 @@ class ChitRepository {
         doc.set(member.copy(id = doc.id))
     }
 
+    fun updateMember(member: Member) {
+        if (member.id.isNotBlank()) {
+            db.collection("members").document(member.id).set(member)
+        }
+    }
+
+    fun deleteMember(memberId: String) {
+        if (memberId.isNotBlank()) {
+            db.collection("members").document(memberId).delete()
+        }
+    }
+
     fun getChitsFlow(): Flow<List<ChitGroup>> = callbackFlow {
         val reg = db.collection("chits").addSnapshotListener { snap, _ ->
             trySend(snap?.toObjects(ChitGroup::class.java) ?: emptyList())
