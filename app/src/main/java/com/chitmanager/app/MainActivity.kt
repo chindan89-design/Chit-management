@@ -1,8 +1,11 @@
 package com.chitmanager.app
 
 import android.os.Bundle
+import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -118,108 +121,138 @@ fun StatCard(label: String, value: String) {
 
 @Composable
 fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
-    var nominee by remember { mutableStateOf("") }
-    var kyc by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var idProof by remember { mutableStateOf("") }
+    var referredBy by remember { mutableStateOf("") }
 
-    var editingContactMember by remember { mutableStateOf<Member?>(null) }
-    var contactInput by remember { mutableStateOf("") }
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact()
+    ) { uri ->
+        if (uri != null) {
+            val cursor = context.contentResolver.query(uri, null, null, null, null)
+            cursor?.use {
+                if (it.moveToFirst()) {
+                    val idIdx = it.getColumnIndex(ContactsContract.Contacts._ID)
+                    val nameIdx = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                    val hasPhoneIdx = it.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
 
-    if (editingContactMember != null) {
-        val target = editingContactMember!!
-        AlertDialog(
-            onDismissRequest = { editingContactMember = null },
-            title = { Text(target.name, fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = contactInput,
-                    onValueChange = { contactInput = it },
-                    label = { Text(if (isTamil) "தொலைபேசி எண் (Contact Number)" else "Contact Number") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    repo.updateMemberContact(target.id, contactInput.trim())
-                    editingContactMember = null
-                }) {
-                    Text(if (isTamil) "சேமி" else "Save Contact")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingContactMember = null }) {
-                    Text(if (isTamil) "ரத்து" else "Cancel")
+                    val contactId = if (idIdx >= 0) it.getString(idIdx) else ""
+                    val contactName = if (nameIdx >= 0) it.getString(nameIdx) ?: "" else ""
+                    val hasPhone = if (hasPhoneIdx >= 0) it.getInt(hasPhoneIdx) else 0
+
+                    if (name.isBlank() && contactName.isNotBlank()) {
+                        name = contactName
+                    }
+
+                    if (hasPhone > 0 && contactId.isNotBlank()) {
+                        val phoneCursor = context.contentResolver.query(
+                            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                            null,
+                            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                            arrayOf(contactId),
+                            null
+                        )
+                        phoneCursor?.use { pc ->
+                            if (pc.moveToFirst()) {
+                                val numIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                if (numIdx >= 0) {
+                                    phone = pc.getString(numIdx)?.replace("\\s+".toRegex(), "") ?: ""
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
+            // 1. Name
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(if (isTamil) "உறுப்பினர் பெயர் *" else "Member Name *") },
+                label = { Text(if (isTamil) "1. பெயர் (Name) *" else "1. Name *") },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 2. Contact Number + Phonebook Upload Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text(if (isTamil) "2. காண்டாக்ட் நம்பர்" else "2. Contact Number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = { contactPickerLauncher.launch(null) },
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    Text(if (isTamil) "Phonebook" else "Phonebook")
+                }
+            }
+
+            // 3. Address
             OutlinedTextField(
-                value = nominee,
-                onValueChange = { nominee = it },
-                label = { Text(if (isTamil) "வாரிசுதாரர் பெயர் (விருப்பம்)" else "Nominee Name (Optional)") },
+                value = address,
+                onValueChange = { address = it },
+                label = { Text(if (isTamil) "3. முகவரி (Address)" else "3. Address") },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 4. ID Proof (Aadhaar ID)
             OutlinedTextField(
-                value = kyc,
-                onValueChange = { kyc = it },
-                label = { Text("KYC (Aadhaar / PAN - Optional)") },
+                value = idProof,
+                onValueChange = { idProof = it },
+                label = { Text(if (isTamil) "4. ஐடி ப்ரூப் (Aadhaar / ID Proof)" else "4. ID Proof (Aadhaar / ID)") },
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 5. Referred By
+            OutlinedTextField(
+                value = referredBy,
+                onValueChange = { referredBy = it },
+                label = { Text(if (isTamil) "5. ரெஃபர் செய்தவர் (Referred By)" else "5. Referred By") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
                         repo.addMember(
                             Member(
                                 name = name.trim(),
-                                phone = "",
-                                nomineeName = nominee.trim(),
-                                kycNumber = kyc.trim()
+                                phone = phone.trim(),
+                                address = address.trim(),
+                                idProof = idProof.trim(),
+                                referredBy = referredBy.trim()
                             )
                         )
-                        name = ""; nominee = ""; kyc = ""
+                        name = ""; phone = ""; address = ""; idProof = ""; referredBy = ""
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) {
-                Text(if (isTamil) "பெயரைச் சேர்" else "Add Member Name")
+                Text(if (isTamil) "உறுப்பினரைச் சேர்" else "Save Member")
             }
         }
+
         items(members) { m ->
             Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(m.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        if (m.phone.isNotBlank()) {
-                            Text("Contact: ${m.phone}", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        if (m.nomineeName.isNotBlank() || m.kycNumber.isNotBlank()) {
-                            Text("Nominee: ${m.nomineeName} | KYC: ${m.kycNumber}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    OutlinedButton(onClick = {
-                        editingContactMember = m
-                        contactInput = m.phone
-                    }) {
-                        Text(
-                            if (m.phone.isBlank()) (if (isTamil) "+ எண் சேர்" else "+ Add Contact")
-                            else (if (isTamil) "மாற்று" else "Edit Contact")
-                        )
-                    }
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(m.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    if (m.phone.isNotBlank()) Text("Contact: ${m.phone}")
+                    if (m.address.isNotBlank()) Text("Address: ${m.address}", style = MaterialTheme.typography.bodySmall)
+                    if (m.idProof.isNotBlank()) Text("ID Proof: ${m.idProof}", style = MaterialTheme.typography.bodySmall)
+                    if (m.referredBy.isNotBlank()) Text("Referred By: ${m.referredBy}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                 }
             }
         }
