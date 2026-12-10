@@ -11,8 +11,8 @@ data class Member(
     val name: String = "",
     val phone: String = "",
     val address: String = "",
-    val nomineeName: String = "",
-    val kycNumber: String = ""
+    val idProof: String = "",
+    val referredBy: String = ""
 )
 
 data class ChitGroup(
@@ -77,11 +77,6 @@ class ChitRepository {
     fun addMember(member: Member) {
         val doc = db.collection("members").document()
         doc.set(member.copy(id = doc.id))
-    }
-
-    fun updateMemberContact(memberId: String, newPhone: String) {
-        db.collection("members").document(memberId)
-            .update("phone", newPhone)
     }
 
     fun getChitsFlow(): Flow<List<ChitGroup>> = callbackFlow {
