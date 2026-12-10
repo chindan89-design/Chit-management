@@ -3,178 +3,314 @@ package com.chitmanager.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import java.text.NumberFormat
-import java.util.Locale
-
-private val Navy = Color(0xFF14243A)
-private val Teal = Color(0xFF13A58A)
-private val Page = Color(0xFFF4F6FA)
-private val Ink = Color(0xFF182536)
+import java.text.SimpleDateFormat
+import java.util.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ChitManagerApp() }
+        setContent {
+            MaterialTheme {
+                ChitManagerApp()
+            }
+        }
     }
 }
-
-data class ChitGroup(val name: String, val value: Long, val members: Int, val months: Int, val commission: Double)
-data class ChitMember(val name: String, val phone: String)
-data class CollectionEntry(val member: String, val group: String, val amount: Long, val mode: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChitManagerApp() {
-    var tamil by remember { mutableStateOf(false) }
-    var tab by remember { mutableIntStateOf(0) }
-    var groups by remember { mutableStateOf(listOf<ChitGroup>()) }
-    var members by remember { mutableStateOf(listOf<ChitMember>()) }
-    var collections by remember { mutableStateOf(listOf<CollectionEntry>()) }
-    var showChitForm by remember { mutableStateOf(false) }
-    var showMemberForm by remember { mutableStateOf(false) }
-    var showCollectionForm by remember { mutableStateOf(false) }
+    val repo = remember { ChitRepository() }
+    val members by repo.getMembersFlow().collectAsState(initial = emptyList())
+    val chits by repo.getChitsFlow().collectAsState(initial = emptyList())
+    val collections by repo.getCollectionsFlow().collectAsState(initial = emptyList())
+    val auctions by repo.getAuctionsFlow().collectAsState(initial = emptyList())
 
-    val titles = if (tamil) listOf("முகப்பு", "உறுப்பினர்கள்", "சீட்டுகள்", "வசூல்", "ஏலம்")
-                 else listOf("Home", "Members", "Chits", "Collection", "Auction")
-    val icons = listOf(Icons.Default.Home, Icons.Default.People, Icons.Default.AccountBalance, Icons.Default.Payments, Icons.Default.Gavel)
+    var isTamil by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Teal, secondary = Navy, background = Page)) {
-        Scaffold(
-            containerColor = Page,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("CHIT MANAGER", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            Text(if (tamil) "சீட்டு மேலாண்மை" else "Auction Chit Management", color = Color(0xFFB9CAD8), fontSize = 11.sp)
+    val tabs = if (isTamil) {
+        listOf("முகப்பு", "உறுப்பினர்", "சீட்டு", "வசூல்", "ஏலம்", "அறிக்கை")
+    } else {
+        listOf("Home", "Members", "Chits", "Collect", "Auction", "Reports")
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (isTamil) "சீட்டு மேலாளர்" else "CHIT MANAGER", fontWeight = FontWeight.Bold) },
+                actions = {
+                    TextButton(onClick = { isTamil = !isTamil }) {
+                        Text(if (isTamil) "English" else "தமிழ்", fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEachIndexed { index, title ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        icon = { Text("${index + 1}", fontWeight = FontWeight.Bold) },
+                        label = { Text(title, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+            when (selectedTab) {
+                0 -> DashboardScreen(isTamil, chits, members, collections)
+                1 -> MembersScreen(isTamil, members) { repo.addMember(it) }
+                2 -> ChitsScreen(isTamil, chits) { repo.addChitGroup(it) }
+                3 -> CollectionScreen(isTamil, chits, members, collections, repo)
+                4 -> AuctionScreen(isTamil, chits, members, auctions) { repo.addAuction(it) }
+                5 -> ReportsScreen(isTamil, chits, collections, auctions)
+            }
+        }
+    }
+}
+
+@Composable
+fun DashboardScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, collections: List<CollectionEntry>) {
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    val totalChitAmt = chits.sumOf { it.chitValue }
+    val todayCollection = collections.filter { it.date == today }.sumOf { it.amount }
+    val expectedMonthly = chits.sumOf { it.chitValue }
+    val collectedAll = collections.sumOf { it.amount }
+    val pending = (expectedMonthly - collectedAll).coerceAtLeast(0.0)
+
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StatCard(if (isTamil) "மொத்த சீட்டு மதிப்பு" else "Total Chit Amount", "₹${totalChitAmt.toInt()}")
+        StatCard(if (isTamil) "இன்றைய வசூல் ($today)" else "Today's Collection ($today)", "₹${todayCollection.toInt()}")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) { StatCard(if (isTamil) "நடப்பு சீட்டுகள்" else "Active Chits", "${chits.size}") }
+            Box(Modifier.weight(1f)) { StatCard(if (isTamil) "உறுப்பினர்கள்" else "Total Members", "${members.size}") }
+        }
+        StatCard(if (isTamil) "நிலுவைத் தொகை" else "Pending Amount", "₹${pending.toInt()}")
+    }
+}
+
+@Composable
+fun StatCard(label: String, value: String) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun MembersScreen(isTamil: Boolean, members: List<Member>, onAdd: (Member) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var nominee by remember { mutableStateOf("") }
+    var kyc by remember { mutableStateOf("") }
+
+    LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (isTamil) "உறுப்பினர் பெயர்" else "Member Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(if (isTamil) "தொலைபேசி எண்" else "Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = nominee, onValueChange = { nominee = it }, label = { Text(if (isTamil) "வாரிசுதாரர் பெயர்" else "Nominee Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = kyc, onValueChange = { kyc = it }, label = { Text("KYC (Aadhaar / PAN)") }, modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && phone.isNotBlank()) {
+                        onAdd(Member(name = name, phone = phone, nomineeName = nominee, kycNumber = kyc))
+                        name = ""; phone = ""; nominee = ""; kyc = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Text(if (isTamil) "உறுப்பினரைச் சேர்" else "Add Member")
+            }
+        }
+        items(members) { m ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("${m.name} (${m.phone})", fontWeight = FontWeight.Bold)
+                    Text("Nominee: ${m.nomineeName} | KYC: ${m.kycNumber}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChitsScreen(isTamil: Boolean, chits: List<ChitGroup>, onAdd: (ChitGroup) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("") }
+    var comm by remember { mutableStateOf("5") }
+
+    LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(if (isTamil) "சீட்டு குழு பெயர்" else "Chit Group Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (isTamil) "சீட்டு தொகை (₹)" else "Chit Value (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = count, onValueChange = { count = it }, label = { Text(if (isTamil) "உறுப்பினர் எண்ணிக்கை / மாதங்கள்" else "Members / Duration (Months)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = comm, onValueChange = { comm = it }, label = { Text(if (isTamil) "கமிஷன் %" else "Commission %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    val v = amount.toDoubleOrNull() ?: 0.0
+                    val c = count.toIntOrNull() ?: 0
+                    val cm = comm.toDoubleOrNull() ?: 5.0
+                    if (name.isNotBlank() && v > 0 && c > 0) {
+                        onAdd(ChitGroup(name = name, chitValue = v, memberCount = c, durationMonths = c, commissionPercent = cm))
+                        name = ""; amount = ""; count = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Text(if (isTamil) "புதிய சீட்டு உருவாக்கு" else "Create Chit Group")
+            }
+        }
+        items(chits) { c ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("${c.name} - ₹${c.chitValue.toInt()}", fontWeight = FontWeight.Bold)
+                    Text("Monthly: ₹${c.monthlyInstallment.toInt()} | ${c.memberCount} Members | Comm: ${c.commissionPercent}%")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, collections: List<CollectionEntry>, repo: ChitRepository) {
+    val context = LocalContext.current
+    var selectedChitIdx by remember { mutableIntStateOf(0) }
+    var selectedMemberIdx by remember { mutableIntStateOf(0) }
+    var monthNo by remember { mutableStateOf("1") }
+    var amount by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf("Cash") }
+
+    LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            if (chits.isNotEmpty() && members.isNotEmpty()) {
+                Text(if (isTamil) "சீட்டு: ${chits[selectedChitIdx].name}" else "Chit: ${chits[selectedChitIdx].name}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { selectedChitIdx = (selectedChitIdx + 1) % chits.size }) { Text("Change Chit") }
+                    Button(onClick = { selectedMemberIdx = (selectedMemberIdx + 1) % members.size }) { Text("Member: ${members[selectedMemberIdx].name}") }
+                }
+                OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text(if (isTamil) "மாத எண்" else "Month No") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (isTamil) "வசூல் தொகை (₹)" else "Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Cash", "GPay", "Bank").forEach { m ->
+                        FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m) })
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val amt = amount.toDoubleOrNull() ?: 0.0
+                        if (amt > 0) {
+                            val chit = chits[selectedChitIdx]
+                            val mem = members[selectedMemberIdx]
+                            val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                            repo.addCollection(
+                                CollectionEntry(
+                                    chitId = chit.id, chitName = chit.name,
+                                    memberId = mem.id, memberName = mem.name,
+                                    monthNo = monthNo.toIntOrNull() ?: 1,
+                                    amount = amt, mode = mode, date = today
+                                )
+                            ) { saved ->
+                                amount = ""
+                                PdfHelper.shareReceiptPdf(context, saved)
+                            }
                         }
                     },
-                    actions = {
-                        TextButton(onClick = { tamil = !tamil }) {
-                            Text(if (tamil) "EN" else "தமிழ்", color = Color.White, fontWeight = FontWeight.Bold)
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isTamil) "சேமி & PDF ரசீது" else "Save & Share PDF Receipt")
+                }
+            } else {
+                Text(if (isTamil) "முதலில் உறுப்பினர் மற்றும் சீட்டைச் சேர்க்கவும்." else "Please add Members and Chits first.")
+            }
+        }
+        items(collections) { col ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("[${col.receiptNo}] ${col.memberName} - ₹${col.amount.toInt()} (${col.mode})", fontWeight = FontWeight.Bold)
+                    Text("${col.chitName} | Month ${col.monthNo} | ${col.date}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, auctions: List<AuctionEntry>, onAdd: (AuctionEntry) -> Unit) {
+    var selectedChitIdx by remember { mutableIntStateOf(0) }
+    var selectedWinnerIdx by remember { mutableIntStateOf(0) }
+    var monthNo by remember { mutableStateOf("1") }
+    var bidInput by remember { mutableStateOf("") }
+
+    LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            if (chits.isNotEmpty() && members.isNotEmpty()) {
+                val chit = chits[selectedChitIdx]
+                val winner = members[selectedWinnerIdx]
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { selectedChitIdx = (selectedChitIdx + 1) % chits.size }) { Text("Chit: ${chit.name}") }
+                    Button(onClick = { selectedWinnerIdx = (selectedWinnerIdx + 1) % members.size }) { Text("Winner: ${winner.name}") }
+                }
+                OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text("Auction Month") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = bidInput, onValueChange = { bidInput = it }, label = { Text(if (isTamil) "ஏலத் தள்ளுபடி தொகை (Bid ₹)" else "Bid Discount Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+
+                val bid = bidInput.toDoubleOrNull() ?: 0.0
+                val comm = (chit.chitValue * chit.commissionPercent) / 100.0
+                val dividend = if (chit.memberCount > 0) ((bid - comm).coerceAtLeast(0.0)) / chit.memberCount else 0.0
+                val prize = (chit.chitValue - bid).coerceAtLeast(0.0)
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Commission (${chit.commissionPercent}%): ₹${comm.toInt()}")
+                        Text("Dividend / Member: ₹${String.format("%.2f", dividend)}")
+                        Text("Winner Prize: ₹${prize.toInt()}", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (bid > 0) {
+                            val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                            onAdd(
+                                AuctionEntry(
+                                    chitId = chit.id, chitName = chit.name, monthNo = monthNo.toIntOrNull() ?: 1,
+                                    date = today, bidAmount = bid, commissionAmount = comm,
+                                    dividendPerMember = dividend, winnerMemberName = winner.name, prizeAmount = prize
+                                )
+                            )
+                            bidInput = ""
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy)
-                )
-            },
-            bottomBar = {
-                NavigationBar(containerColor = Color.White) {
-                    titles.forEachIndexed { index, title ->
-                        NavigationBarItem(
-                            selected = tab == index,
-                            onClick = { tab = index },
-                            icon = { Icon(icons[index], contentDescription = title) },
-                            label = { Text(title, fontSize = 10.sp) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Teal, indicatorColor = Color(0xFFE0F4EF), selectedTextColor = Teal)
-                        )
-                    }
-                }
-            },
-            floatingActionButton = {
-                when (tab) {
-                    1 -> FloatingActionButton(onClick = { showMemberForm = true }, containerColor = Teal, contentColor = Color.White) { Icon(Icons.Default.Add, null) }
-                    2 -> FloatingActionButton(onClick = { showChitForm = true }, containerColor = Teal, contentColor = Color.White) { Icon(Icons.Default.Add, null) }
-                    3 -> FloatingActionButton(onClick = { showCollectionForm = true }, containerColor = Teal, contentColor = Color.White) { Icon(Icons.Default.Add, null) }
-                }
-            }
-        ) { padding ->
-            Box(Modifier.padding(padding).fillMaxSize()) {
-                when (tab) {
-                    0 -> Dashboard(tamil, groups.size, members.size, collections.sumOf { it.amount }, groups)
-                    1 -> MembersScreen(tamil, members)
-                    2 -> ChitsScreen(tamil, groups)
-                    3 -> CollectionsScreen(tamil, collections)
-                    else -> AuctionScreen(tamil, groups)
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isTamil) "ஏலத்தை உறுதி செய்" else "Confirm Auction")
                 }
             }
         }
-
-        if (showChitForm) ChitForm(tamil, onDismiss = { showChitForm = false }, onSave = { groups = groups + it; showChitForm = false })
-        if (showMemberForm) MemberForm(tamil, onDismiss = { showMemberForm = false }, onSave = { members = members + it; showMemberForm = false })
-        if (showCollectionForm) CollectionForm(tamil, members, groups, onDismiss = { showCollectionForm = false }, onSave = { collections = collections + it; showCollectionForm = false })
-    }
-}
-
-@Composable
-private fun Dashboard(tamil: Boolean, groupCount: Int, memberCount: Int, collected: Long, groups: List<ChitGroup>) {
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Text(if (tamil) "வணக்கம்!" else "Good morning!", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(if (tamil) "இன்றைய வணிக நிலவரம்" else "Here is your business overview", color = Color.Gray, fontSize = 13.sp)
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Navy), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp)) {
-                    Text(if (tamil) "மொத்த வசூல்" else "TOTAL COLLECTION", color = Color(0xFFB9CAD8), fontSize = 12.sp)
-                    Text(money(collected), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text(if (tamil) "பதிவான வசூல்" else "Recorded collections on this device", color = Color(0xFFB9CAD8), fontSize = 11.sp)
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(if (tamil) "செயலில் உள்ள சீட்டுகள்" else "Active Chits", groupCount.toString(), Icons.Default.AccountBalance, Modifier.weight(1f))
-                StatCard(if (tamil) "உறுப்பினர்கள்" else "Members", memberCount.toString(), Icons.Default.People, Modifier.weight(1f))
-            }
-        }
-        item {
-            Text(if (tamil) "விரைவு செயல்பாடுகள்" else "QUICK OVERVIEW", fontWeight = FontWeight.Bold, color = Ink, fontSize = 13.sp)
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (tamil) "சமீபத்திய சீட்டுகள்" else "Recent chit groups", fontWeight = FontWeight.SemiBold, color = Ink)
-                    if (groups.isEmpty()) EmptyHint(if (tamil) "இன்னும் சீட்டுகள் சேர்க்கப்படவில்லை" else "No chit groups yet. Tap Chits to create one.")
-                    groups.takeLast(3).reversed().forEach { GroupRow(it) }
-                }
-            }
-        }
-        item { Text(if (tamil) "குறிப்பு: இது ஆரம்ப Prototype. தரவு தற்போது சாதன நினைவகத்தில் மட்டுமே உள்ளது." else "Prototype note: entries are currently held in app memory only; cloud sync and secure login are not connected yet.", color = Color.Gray, fontSize = 11.sp) }
-    }
-}
-
-@Composable
-private fun StatCard(title: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, tint = Teal)
-            Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text(title, fontSize = 11.sp, color = Color.Gray)
-        }
-    }
-}
-
-@Composable
-private fun MembersScreen(tamil: Boolean, members: List<ChitMember>) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        ScreenHeading(if (tamil) "உறுப்பினர்கள்" else "Members", if (tamil) "உறுப்பினர் விவரங்களை நிர்வகிக்கவும்" else "Manage member profiles")
-        if (members.isEmpty()) EmptyHint(if (tamil) "கீழே உள்ள + பொத்தானை அழுத்தி உறுப்பினரை சேர்க்கவும்" else "Tap + to add your first member")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(members) { member ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Person, null, tint = Teal, modifier = Modifier.size(30.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column { Text(member.name, fontWeight = FontWeight.SemiBold, color = Ink); Text(member.phone, color = Color.Gray, fontSize = 12.sp) }
-                    }
+        items(auctions) { a ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("${a.chitName} (M-${a.monthNo}) - Winner: ${a.winnerMemberName}", fontWeight = FontWeight.Bold)
+                    Text("Prize: ₹${a.prizeAmount.toInt()} | Dividend: ₹${String.format("%.2f", a.dividendPerMember)}")
                 }
             }
         }
@@ -182,109 +318,46 @@ private fun MembersScreen(tamil: Boolean, members: List<ChitMember>) {
 }
 
 @Composable
-private fun ChitsScreen(tamil: Boolean, groups: List<ChitGroup>) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        ScreenHeading(if (tamil) "சீட்டு குழுக்கள்" else "Chit Groups", if (tamil) "ஒவ்வொரு சீட்டுக்கும் தனி விதிமுறைகள்" else "Each group has its own configuration")
-        if (groups.isEmpty()) EmptyHint(if (tamil) "+ அழுத்தி புதிய சீட்டை உருவாக்கவும்" else "Tap + to create a chit group")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) { items(groups) { GroupRow(it) } }
-    }
-}
+fun ReportsScreen(isTamil: Boolean, chits: List<ChitGroup>, collections: List<CollectionEntry>, auctions: List<AuctionEntry>) {
+    val context = LocalContext.current
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    var reportTitle by remember { mutableStateOf("Daily Collection Report") }
+    var reportLines by remember { mutableStateOf<List<String>>(emptyList()) }
 
-@Composable
-private fun GroupRow(group: ChitGroup) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(group.name, fontWeight = FontWeight.Bold, color = Ink)
-            Text("${money(group.value)}  •  ${group.members} members  •  ${group.months} months", color = Color.Gray, fontSize = 12.sp)
-            Text("Commission: ${group.commission}%", color = Teal, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                reportTitle = "Daily Collection ($today)"
+                val list = collections.filter { it.date == today }
+                reportLines = list.map { "${it.memberName} | ${it.chitName} | ₹${it.amount.toInt()} (${it.mode})" } +
+                        "TOTAL: ₹${list.sumOf { it.amount }.toInt()}"
+            }, modifier = Modifier.weight(1f)) { Text("Daily") }
+
+            Button(onClick = {
+                reportTitle = "Member-wise Summary"
+                reportLines = collections.groupBy { it.memberName }
+                    .map { (k, v) -> "$k : ₹${v.sumOf { it.amount }.toInt()}" }
+            }, modifier = Modifier.weight(1f)) { Text("Member") }
+
+            Button(onClick = {
+                reportTitle = "Profit & Loss (Commission)"
+                reportLines = auctions.map { "${it.chitName} (M-${it.monthNo}) : +₹${it.commissionAmount.toInt()}" } +
+                        "TOTAL PROFIT: ₹${auctions.sumOf { it.commissionAmount }.toInt()}"
+            }, modifier = Modifier.weight(1f)) { Text("P & L") }
         }
-    }
-}
 
-@Composable
-private fun CollectionsScreen(tamil: Boolean, entries: List<CollectionEntry>) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        ScreenHeading(if (tamil) "வசூல்" else "Collection", if (tamil) "பெறப்பட்ட தவணைகளை பதிவு செய்யவும்" else "Record installment payments")
-        if (entries.isEmpty()) EmptyHint(if (tamil) "+ அழுத்தி வசூலை பதிவு செய்யவும்" else "Tap + to record a collection")
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(entries.reversed()) { e ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column { Text(e.member, fontWeight = FontWeight.SemiBold, color = Ink); Text("${e.group} • ${e.mode}", color = Color.Gray, fontSize = 11.sp) }
-                        Text(money(e.amount), color = Teal, fontWeight = FontWeight.Bold)
-                    }
-                }
+        Button(
+            onClick = { if (reportLines.isNotEmpty()) PdfHelper.shareReportPdf(context, reportTitle, reportLines) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isTamil) "PDF அறிக்கையாகப் பகிர்" else "Export Report as PDF")
+        }
+
+        Card(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(modifier = Modifier.padding(12.dp)) {
+                item { Text(reportTitle, fontWeight = FontWeight.Bold) }
+                items(reportLines) { line -> Text(line, modifier = Modifier.padding(vertical = 2.dp)) }
             }
         }
     }
 }
-
-@Composable
-private fun AuctionScreen(tamil: Boolean, groups: List<ChitGroup>) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ScreenHeading(if (tamil) "ஏல மேலாண்மை" else "Auction Management", if (tamil) "ஏல விவரங்களை பதிவு செய்யும் பகுதி" else "Prepare and review monthly auctions")
-        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Gavel, null, tint = Teal, modifier = Modifier.size(32.dp))
-                Text(if (tamil) "ஏல பதிவு அடுத்த கட்டத்தில் இணைக்கப்படும்" else "Auction entry is the next implementation module", fontWeight = FontWeight.Bold, color = Ink)
-                Text(if (tamil) "சீட்டு ஒப்பந்த விதிகள் உறுதி செய்யப்பட்ட பின் Discount, Commission, Dividend மற்றும் Prize Amount கணக்கீடுகள் இணைக்கப்படும்." else "Bid, commission, dividend allocation and prize settlement must follow each chit agreement and applicable rules.", color = Color.Gray, fontSize = 12.sp)
-            }
-        }
-        if (groups.isNotEmpty()) Text(if (tamil) "உங்கள் சீட்டு குழுக்கள்: ${groups.size}" else "Configured chit groups: ${groups.size}", color = Ink)
-    }
-}
-
-@Composable
-private fun ScreenHeading(title: String, subtitle: String) {
-    Column(Modifier.padding(bottom = 14.dp)) { Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink); Text(subtitle, color = Color.Gray, fontSize = 12.sp) }
-}
-
-@Composable
-private fun EmptyHint(message: String) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-        Text(message, color = Color.Gray, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ChitForm(tamil: Boolean, onDismiss: () -> Unit, onSave: (ChitGroup) -> Unit) {
-    var name by remember { mutableStateOf("") }; var value by remember { mutableStateOf("") }; var members by remember { mutableStateOf("") }; var months by remember { mutableStateOf("") }; var commission by remember { mutableStateOf("5") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (tamil) "புதிய சீட்டு" else "Create Chit Group") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FormField(if (tamil) "சீட்டு பெயர்" else "Chit group name", name, { name = it })
-            FormField(if (tamil) "சீட்டு மதிப்பு (₹)" else "Chit value (₹)", value, { value = it }, true)
-            FormField(if (tamil) "உறுப்பினர்கள் எண்ணிக்கை" else "Number of members", members, { members = it }, true)
-            FormField(if (tamil) "கால அளவு (மாதங்கள்)" else "Duration (months)", months, { months = it }, true)
-            FormField(if (tamil) "Commission %" else "Commission %", commission, { commission = it }, true)
-        }
-    }, confirmButton = { TextButton(enabled = name.isNotBlank() && value.toLongOrNull() != null && members.toIntOrNull() != null && months.toIntOrNull() != null && commission.toDoubleOrNull() != null, onClick = { onSave(ChitGroup(name.trim(), value.toLong(), members.toInt(), months.toInt(), commission.toDouble())) }) { Text(if (tamil) "சேமி" else "Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text(if (tamil) "ரத்து" else "Cancel") } })
-}
-
-@Composable
-private fun MemberForm(tamil: Boolean, onDismiss: () -> Unit, onSave: (ChitMember) -> Unit) {
-    var name by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (tamil) "புதிய உறுப்பினர்" else "Add Member") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { FormField(if (tamil) "பெயர்" else "Member name", name, { name = it }); FormField(if (tamil) "மொபைல் எண்" else "Mobile number", phone, { phone = it }, true) }
-    }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(ChitMember(name.trim(), phone.trim())) }) { Text(if (tamil) "சேமி" else "Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text(if (tamil) "ரத்து" else "Cancel") } })
-}
-
-@Composable
-private fun CollectionForm(tamil: Boolean, members: List<ChitMember>, groups: List<ChitGroup>, onDismiss: () -> Unit, onSave: (CollectionEntry) -> Unit) {
-    var member by remember { mutableStateOf(members.firstOrNull()?.name ?: "") }; var group by remember { mutableStateOf(groups.firstOrNull()?.name ?: "") }; var amount by remember { mutableStateOf("") }; var mode by remember { mutableStateOf("Cash") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (tamil) "வசூல் பதிவு" else "Record Collection") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FormField(if (tamil) "உறுப்பினர் பெயர்" else "Member name", member, { member = it })
-            FormField(if (tamil) "சீட்டு குழு" else "Chit group", group, { group = it })
-            FormField(if (tamil) "பெற்ற தொகை (₹)" else "Amount received (₹)", amount, { amount = it }, true)
-            Text(if (tamil) "Payment mode" else "Payment mode", color = Ink, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("Cash", "GPay", "Bank").forEach { FilterChip(selected = mode == it, onClick = { mode = it }, label = { Text(it) }) } }
-        }
-    }, confirmButton = { TextButton(enabled = member.isNotBlank() && amount.toLongOrNull() != null, onClick = { onSave(CollectionEntry(member, group, amount.toLong(), mode)) }) { Text(if (tamil) "சேமி" else "Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text(if (tamil) "ரத்து" else "Cancel") } })
-}
-
-@Composable
-private fun FormField(label: String, value: String, onValueChange: (String) -> Unit, numeric: Boolean = false) {
-    OutlinedTextField(value = value, onValueChange = onValueChange, label = { Text(label, fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text))
-}
-
-private fun money(amount: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).format(amount).replace("₹", "₹ ")
