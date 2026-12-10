@@ -13,19 +13,24 @@ data class Member(
     val nomineeName: String = "",
     val kycNumber: String = ""
 )
-
 data class ChitGroup(
     val id: String = "",
     val name: String = "",
+    val groupCode: String = "Group A",
+    val startDate: String = "",
     val chitValue: Double = 0.0,
     val memberCount: Int = 0,
     val durationMonths: Int = 0,
     val commissionPercent: Double = 5.0,
     val status: String = "ACTIVE"
 ) {
+    val displayTitle: String
+        get() = if (name.isNotBlank()) "$name ($groupCode)" else "₹${chitValue.toInt()} - $groupCode"
+
     val monthlyInstallment: Double
         get() = if (memberCount > 0) chitValue / memberCount else 0.0
 }
+
 
 data class CollectionEntry(
     val id: String = "",
