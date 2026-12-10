@@ -791,7 +791,7 @@ fun ReportsScreen(isTamil: Boolean, chits: List<ChitGroup>, collections: List<Co
 
             Button(onClick = {
                 reportTitle = "Profit & Loss (Commission)"
-                reportLines = auctions.map { "${it.chitName} (M-${a.monthNo}) : +₹${it.commissionAmount.toInt()}" } +
+                reportLines = auctions.map { "${it.chitName} (M-${it.monthNo}) : +₹${it.commissionAmount.toInt()}" } +
                         "TOTAL PROFIT: ₹${auctions.sumOf { it.commissionAmount }.toInt()}"
             }, modifier = Modifier.weight(1f)) { Text("P & L") }
         }
