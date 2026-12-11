@@ -82,6 +82,50 @@ fun base64ToBitmap(base64Str: String): Bitmap? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun <T> AppDropdownBox(
+    label: String,
+    items: List<T>,
+    selectedItem: T?,
+    itemText: (T) -> String,
+    onItemSelected: (T) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedItem?.let { itemText(it) } ?: "",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(itemText(item)) },
+                    onClick = {
+                        onItemSelected(item)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun ChitManagerApp() {
     val repo = remember { ChitRepository() }
     val members by repo.getMembersFlow().collectAsState(initial = emptyList())
@@ -301,7 +345,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 )
             }
 
-            // 1. Name
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -309,7 +352,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 2. Contact Number + Phonebook Picker
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -339,7 +381,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 }
             }
 
-            // 3. Address
             OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
@@ -347,7 +388,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // 4. ID Proof Number + Optional Aadhaar Card Upload
             OutlinedTextField(
                 value = idProof,
                 onValueChange = { idProof = it },
@@ -376,7 +416,6 @@ fun MembersScreen(isTamil: Boolean, members: List<Member>, repo: ChitRepository)
                 }
             }
 
-            // 5. Referred By
             OutlinedTextField(
                 value = referredBy,
                 onValueChange = { referredBy = it },
@@ -612,8 +651,8 @@ fun ChitsScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>,
 @Composable
 fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, collections: List<CollectionEntry>, repo: ChitRepository) {
     val context = LocalContext.current
-    var selectedChitIdx by remember { mutableIntStateOf(0) }
-    var selectedMemberIdx by remember { mutableIntStateOf(0) }
+    var selectedChitId by remember { mutableStateOf("") }
+    var selectedMemberId by remember { mutableStateOf("") }
     var monthNo by remember { mutableStateOf("1") }
     var amount by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("Cash") }
@@ -621,29 +660,32 @@ fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Mem
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             if (chits.isNotEmpty() && members.isNotEmpty()) {
-                val safeChitIdx = selectedChitIdx.coerceIn(0, chits.lastIndex)
-                val chit = chits[safeChitIdx]
+                val chit = chits.find { it.id == selectedChitId } ?: chits.first()
                 val groupMembers = remember(chit, members) {
                     val filtered = members.filter { chit.memberIds.contains(it.id) }
                     filtered.ifEmpty { members }
                 }
-                val safeMemIdx = selectedMemberIdx.coerceIn(0, groupMembers.lastIndex)
-                val mem = groupMembers[safeMemIdx]
+                val mem = groupMembers.find { it.id == selectedMemberId } ?: groupMembers.first()
 
-                Text(
-                    text = if (isTamil) "சீட்டு: ${chit.displayTitle}" else "Chit: ${chit.displayTitle}",
-                    fontWeight = FontWeight.Bold
+                AppDropdownBox(
+                    label = if (isTamil) "சீட்டு குழுவைத் தேர்ந்தெடு (Group)" else "Select Chit Group",
+                    items = chits,
+                    selectedItem = chit,
+                    itemText = { it.displayTitle },
+                    onItemSelected = {
+                        selectedChitId = it.id
+                        selectedMemberId = ""
+                    }
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        selectedChitIdx = (safeChitIdx + 1) % chits.size
-                        selectedMemberIdx = 0
-                    }) { Text("Switch Group") }
 
-                    Button(onClick = {
-                        selectedMemberIdx = (safeMemIdx + 1) % groupMembers.size
-                    }) { Text("Member: ${mem.name}") }
-                }
+                AppDropdownBox(
+                    label = if (isTamil) "உறுப்பினரைத் தேர்ந்தெடு (Member)" else "Select Member",
+                    items = groupMembers,
+                    selectedItem = mem,
+                    itemText = { if (it.phone.isNotBlank()) "${it.name} (${it.phone})" else it.name },
+                    onItemSelected = { selectedMemberId = it.id }
+                )
+
                 OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text(if (isTamil) "மாத எண்" else "Month No") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text(if (isTamil) "வசூல் தொகை (₹)" else "Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
 
@@ -692,35 +734,41 @@ fun CollectionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Mem
 
 @Composable
 fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member>, auctions: List<AuctionEntry>, onAdd: (AuctionEntry) -> Unit) {
-    var selectedChitIdx by remember { mutableIntStateOf(0) }
-    var selectedWinnerIdx by remember { mutableIntStateOf(0) }
+    var selectedChitId by remember { mutableStateOf("") }
+    var selectedWinnerId by remember { mutableStateOf("") }
     var monthNo by remember { mutableStateOf("1") }
     var bidInput by remember { mutableStateOf("") }
 
     LazyColumn(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             if (chits.isNotEmpty() && members.isNotEmpty()) {
-                val safeChitIdx = selectedChitIdx.coerceIn(0, chits.lastIndex)
-                val chit = chits[safeChitIdx]
+                val chit = chits.find { it.id == selectedChitId } ?: chits.first()
                 val groupMembers = remember(chit, members) {
                     val filtered = members.filter { chit.memberIds.contains(it.id) }
                     filtered.ifEmpty { members }
                 }
-                val safeWinnerIdx = selectedWinnerIdx.coerceIn(0, groupMembers.lastIndex)
-                val winner = groupMembers[safeWinnerIdx]
+                val winner = groupMembers.find { it.id == selectedWinnerId } ?: groupMembers.first()
 
-                Text(text = chit.displayTitle, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        selectedChitIdx = (safeChitIdx + 1) % chits.size
-                        selectedWinnerIdx = 0
-                    }) { Text("Switch Group") }
+                AppDropdownBox(
+                    label = if (isTamil) "சீட்டு குழுவைத் தேர்ந்தெடு (Group)" else "Select Chit Group",
+                    items = chits,
+                    selectedItem = chit,
+                    itemText = { it.displayTitle },
+                    onItemSelected = {
+                        selectedChitId = it.id
+                        selectedWinnerId = ""
+                    }
+                )
 
-                    Button(onClick = {
-                        selectedWinnerIdx = (safeWinnerIdx + 1) % groupMembers.size
-                    }) { Text("Winner: ${winner.name}") }
-                }
-                OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text("Auction Month") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                AppDropdownBox(
+                    label = if (isTamil) "வெற்றியாளர் பெயரைத் தேர்ந்தெடு (Winner)" else "Select Winner Name",
+                    items = groupMembers,
+                    selectedItem = winner,
+                    itemText = { if (it.phone.isNotBlank()) "${it.name} (${it.phone})" else it.name },
+                    onItemSelected = { selectedWinnerId = it.id }
+                )
+
+                OutlinedTextField(value = monthNo, onValueChange = { monthNo = it }, label = { Text(if (isTamil) "ஏல மாதம் (Auction Month)" else "Auction Month") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = bidInput, onValueChange = { bidInput = it }, label = { Text(if (isTamil) "ஏலத் தள்ளுபடி தொகை (Bid ₹)" else "Bid Discount Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
 
                 val bid = bidInput.toDoubleOrNull() ?: 0.0
@@ -754,6 +802,8 @@ fun AuctionScreen(isTamil: Boolean, chits: List<ChitGroup>, members: List<Member
                 ) {
                     Text(if (isTamil) "ஏலத்தை உறுதி செய்" else "Confirm Auction")
                 }
+            } else {
+                Text(if (isTamil) "முதலில் உறுப்பினர் மற்றும் சீட்டைச் சேர்க்கவும்." else "Please add Members and Chits first.")
             }
         }
         items(auctions) { a ->
